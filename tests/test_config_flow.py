@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service_info import dhcp
-from podpointclient.errors import ApiConnectionError
+from podpointclient.errors import ApiConnectionError, AuthError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.pod_point.const import (
@@ -258,3 +258,18 @@ async def test_dhcp_login_error(hass: HomeAssistant, bypass_get_data) -> None:
             FLOW_CONFIG,
         )
         assert result["errors"] == {"base": "auth"}
+
+
+async def test_config_flow_sign_in_outage(hass):
+    """An outage of the sign-in service is not reported as a wrong password."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with patch(
+        "podpointclient.client.PodPointClient.async_charger_credentials_verified",
+        side_effect=AuthError(503, "unavailable"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={**MOCK_CONFIG, CONF_USE_LEGACY_API: False}
+        )
+    assert result["errors"] == {"base": "cannot_connect"}

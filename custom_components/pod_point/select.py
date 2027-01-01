@@ -116,7 +116,7 @@ class PodPointBasicChargingModeSelect(PodPointEntity, SelectEntity):
 
     @property
     def unique_id(self):
-        return f"{super().unique_id}_basic_charging_mode"
+        return f"{super().unique_id}_basic_charge_mode"
 
     @property
     def current_option(self):

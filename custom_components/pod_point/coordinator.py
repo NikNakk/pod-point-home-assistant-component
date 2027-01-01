@@ -41,6 +41,29 @@ from .const import CONF_USE_LEGACY_API, DOMAIN
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
 
+# How long the last values are kept while Pod Point cannot supply live ones
+STALE_LIMIT = timedelta(minutes=15).total_seconds()
+# How soon to try rarely changing data again after it could not be fetched
+SLOW_RETRY_INTERVAL = timedelta(minutes=15).total_seconds()
+
+_CREDENTIAL_REJECTIONS = frozenset({400, 401, 403, 422})
+_RATE_LIMITED = 429
+
+_HOURLY_REQUESTS = (
+    "legacy user account",
+    "reward wallet",
+    "tariffs for",
+    "smart charging preferences for",
+)
+_REMOTE_LOCK_REQUESTS = ("remote lock for",)
+_FIRMWARE_REQUESTS = ("firmware for",)
+
+
+def is_temporary_auth_error(error: AuthError | SessionError) -> bool:
+    """Whether signing in failed for a reason other than the credentials."""
+    return error.status is not None and error.status not in _CREDENTIAL_REJECTIONS
+
+
 @dataclass
 class ChargerMetrics:
     """Mutable charge aggregates derived from canonical sessions."""
@@ -116,6 +139,12 @@ class PodPointDataUpdateCoordinator(DataUpdateCoordinator):
         self._charger_live_states: dict[str, bool] = {}
         self._unsupported_until: dict[str, float] = {}
         self.pending_request_at: dict[str, datetime] = {}
+        # Settled by identity.py before any entity is created
+        self.pod_ids: dict[str, int] = {}
+        self.account_uid: str | None = None
+        # When each request which is currently failing first did so
+        self._failing_since: dict[str, float] = {}
+        self._blocked_since: float | None = None
 
         super().__init__(
             hass,
@@ -125,16 +154,22 @@ class PodPointDataUpdateCoordinator(DataUpdateCoordinator):
             update_interval=scan_interval,
         )
 
+    def charger_unique_id(self, ppid: str) -> str:
+        """Return the unique ID which all of a charger's entities start with."""
+        if (pod_id := self.pod_ids.get(ppid)) is not None:
+            return f"{DOMAIN}_{pod_id}_{ppid}"
+        return f"{DOMAIN}_{ppid}"
+
     def mark_charger_pending(self, charger: ChargerRef) -> None:
         """Mark a charger request pending until diagnostics catch up."""
         self.pending_request_at[charger.ppid] = datetime.now(UTC)
 
     async def _async_update_data(self):
         """Update data via library."""
+        now = monotonic()
         try:
             _LOGGER.debug("Updating pods and charges")
 
-            now = monotonic()
             hourly_refresh_due = self.__refresh_due(
                 self._last_hourly_refresh, self._hourly_refresh_interval, now
             )
@@ -153,6 +188,7 @@ class PodPointDataUpdateCoordinator(DataUpdateCoordinator):
                     None,
                     "legacy user account",
                     now,
+                    previous=self.user,
                 )
 
             previous_charger_count = len(self.data or [])
@@ -176,9 +212,13 @@ class PodPointDataUpdateCoordinator(DataUpdateCoordinator):
                 remote_lock_refresh_due=remote_lock_refresh_due,
             )
             if hourly_refresh_due:
-                self._last_hourly_refresh = now
+                self._last_hourly_refresh = self.__refreshed_at(
+                    now, self._hourly_refresh_interval, _HOURLY_REQUESTS
+                )
             if remote_lock_refresh_due:
-                self._last_remote_lock_refresh = now
+                self._last_remote_lock_refresh = self.__refreshed_at(
+                    now, self._remote_lock_refresh_interval, _REMOTE_LOCK_REQUESTS
+                )
 
             _LOGGER.debug(
                 "=== POD UPDATE ===\nFound Pods: %s\nPrevious Pods: %s",
@@ -189,7 +229,9 @@ class PodPointDataUpdateCoordinator(DataUpdateCoordinator):
             # Firmware is loaded on startup, then refreshed on a daily cadence.
             if firmware_refresh_due:
                 await self.__async_refresh_firmware(charger_refs)
-                self._last_firmware_refresh = now
+                self._last_firmware_refresh = self.__refreshed_at(
+                    now, self._firmware_refresh_interval, _FIRMWARE_REQUESTS
+                )
 
             # Determine live state per charger so transitions are not hidden when
             # another charger on the same account remains plugged in.
@@ -234,7 +276,8 @@ class PodPointDataUpdateCoordinator(DataUpdateCoordinator):
             )
             if should_refresh_live:
                 await self.__async_refresh_live_sessions(charger_refs)
-                self._last_charge_refresh = now
+                if "live charge sessions" not in self._failing_since:
+                    self._last_charge_refresh = now
 
             self.__apply_domain_charge_totals(charger_refs)
 
@@ -243,6 +286,7 @@ class PodPointDataUpdateCoordinator(DataUpdateCoordinator):
             if self.online is False:
                 _LOGGER.info("Connection to Pod Point re-established.")
             self.online = True
+            self._blocked_since = None
 
             return charger_refs  # sets coordinator.data
 
@@ -258,11 +302,26 @@ class PodPointDataUpdateCoordinator(DataUpdateCoordinator):
             ) from exception
 
         except (AuthError, SessionError) as exception:
+            if is_temporary_auth_error(exception):
+                self.online = False
+                raise UpdateFailed(
+                    f"Unable to sign in to Pod Point (HTTP {exception.status}). Retrying"
+                ) from exception
+
             _LOGGER.debug("Recommending re-auth: %s", exception)
 
             raise ConfigEntryAuthFailed(
                 "There was a problem logging in with your account."
             ) from exception
+        except APIError as exception:
+            if self.__keep_data_while_blocked(exception, now):
+                return self.data
+
+            self.online = False
+            raise UpdateFailed(
+                f"Unexpected reply from Pod Point (HTTP {exception.status}). Retrying"
+            ) from exception
+
         except Exception as exception:
             _LOGGER.warning(
                 "Recieved an unexpected exception when updating data from Pod Point. \
@@ -270,6 +329,22 @@ If this issue persists, please contact the developer."
             )
             _LOGGER.exception("Unexpected Pod Point update failure")
             raise UpdateFailed() from exception
+
+    def __keep_data_while_blocked(self, exception: APIError, now: float) -> bool:
+        """Whether to keep the last values, as Pod Point are only limiting requests.
+
+        They temporarily refuse accounts which send many requests, with 403 or 429.
+        """
+        if exception.status not in (403, _RATE_LIMITED):
+            return False
+        if self._blocked_since is None:
+            self._blocked_since = now
+            _LOGGER.info("Pod Point are limiting requests (HTTP %s)", exception.status)
+        return (
+            self.data is not None
+            and self.last_update_success
+            and now - self._blocked_since < STALE_LIMIT
+        )
 
     async def __async_refresh_live_sessions(self, chargers: list[ChargerRef]) -> None:
         """Refresh canonical live sessions without selecting a wire API."""
@@ -333,6 +408,8 @@ If this issue persists, please contact the developer."
             ),
             None,
             "completed charge sessions",
+            # Without any history, the totals would be reported as zero
+            required=not self._initial_new_history_loaded,
         )
         if groups is None:
             return
@@ -432,6 +509,14 @@ If this issue persists, please contact the developer."
         """Return whether a time-based cache is due for refresh."""
         return last_refresh is None or now - last_refresh >= interval
 
+    def __refreshed_at(
+        self, now: float, interval: float, requests: tuple[str, ...]
+    ) -> float:
+        """Return when data was refreshed, or an earlier time if it has to be retried."""
+        if any(name.startswith(requests) for name in self._failing_since):
+            return now - interval + SLOW_RETRY_INTERVAL
+        return now
+
     def __prune_removed_chargers(self, chargers: list[ChargerRef]) -> None:
         """Remove cached data belonging to chargers no longer discovered."""
         active_ppids = {charger.ppid for charger in chargers}
@@ -457,6 +542,9 @@ If this issue persists, please contact the developer."
         for cache in caches:
             for ppid in cache.keys() - active_ppids:
                 cache.pop(ppid, None)
+                for name in list(self._failing_since):
+                    if name.endswith(f" for {ppid}"):
+                        del self._failing_since[name]
 
     @staticmethod
     def __api_error_status(exception: APIError) -> int | None:
@@ -471,7 +559,13 @@ If this issue persists, please contact the developer."
         return None
 
     async def __async_optional(
-        self, awaitable_factory, default: Any, name: str, now: float
+        self,
+        awaitable_factory,
+        default: Any,
+        name: str,
+        now: float,
+        *,
+        previous: Any = None,
     ):
         """Resolve an optional endpoint, caching confirmed endpoint removal."""
         if self._unsupported_until.get(name, 0) > now:
@@ -479,28 +573,88 @@ If this issue persists, please contact the developer."
         try:
             result = await awaitable_factory()
             self._unsupported_until.pop(name, None)
+            self.__request_succeeded(name)
             return result
-        except (AuthError, SessionError):
-            raise
-        except ApiConnectionError:
-            raise
         except APIError as exception:
             status = self.__api_error_status(exception)
-            if status not in (404, 410):
-                raise
+            if isinstance(
+                exception, (AuthError, SessionError, ApiConnectionError)
+            ) or status not in (404, 410):
+                self.__tolerate_failure(exception, name)
+                return previous
+            self.__request_succeeded(name)
             self._unsupported_until[name] = now + self._unsupported_retry_interval
             _LOGGER.debug(
                 "Pod Point endpoint %s is unsupported (HTTP %s)", name, status
             )
             return default
 
-    async def __async_domain_optional(self, awaitable_factory, default: Any, name: str):
-        """Resolve an optional domain capability using the library's support state."""
+    async def __async_domain_optional(
+        self,
+        awaitable_factory,
+        default: Any,
+        name: str,
+        *,
+        previous: Any = None,
+        required: bool = False,
+        live: bool = False,
+    ):
+        """Resolve an optional domain capability using the library's support state.
+
+        Returns ``default`` if it is unsupported, and ``previous`` if it fails.
+        """
         try:
-            return await awaitable_factory()
+            result = await awaitable_factory()
         except UnsupportedCapabilityError:
             _LOGGER.debug("Pod Point capability %s is unsupported", name)
+            self.__request_succeeded(name)
             return default
+        except APIError as exception:
+            self.__tolerate_failure(exception, name, required=required, live=live)
+            return previous
+        self.__request_succeeded(name)
+        return result
+
+    def __request_succeeded(self, name: str) -> None:
+        if self._failing_since.pop(name, None) is not None:
+            _LOGGER.info("Fetching %s from Pod Point recovered", name)
+
+    def __tolerate_failure(
+        self,
+        exception: APIError,
+        name: str,
+        *,
+        required: bool = False,
+        live: bool = False,
+    ) -> None:
+        """Return if the update can go on without a request, or else raise its error.
+
+        Sign-in errors and being told to slow down always stop the update. Live data
+        must not be stale, so it also does once that has failed for too long.
+        """
+        if (
+            required
+            or isinstance(exception, (AuthError, SessionError))
+            or exception.status == _RATE_LIMITED
+            # Nothing has loaded yet, so let setup be retried
+            or (
+                self.data is None
+                and (live or isinstance(exception, ApiConnectionError))
+            )
+        ):
+            raise exception
+
+        now = monotonic()
+        if name not in self._failing_since:
+            self._failing_since[name] = now
+            _LOGGER.warning(
+                "Could not fetch %s from Pod Point (%s, HTTP %s)",
+                name,
+                type(exception).__name__,
+                exception.status,
+            )
+        if live and now - self._failing_since[name] >= STALE_LIMIT:
+            raise exception
 
     async def __async_update_charger_data(
         self,
@@ -516,14 +670,16 @@ If this issue persists, please contact the developer."
             {},
             "delegated vehicles",
         )
-        self.delegated_vehicles = {
-            ppid: items[0] for ppid, items in delegated.items() if items
-        }
+        if delegated is not None:
+            self.delegated_vehicles = {
+                ppid: items[0] for ppid, items in delegated.items() if items
+            }
         if hourly_refresh_due:
             self.reward_wallet = await self.__async_domain_optional(
                 self.api.async_get_account_reward_wallet,
                 None,
                 "reward wallet",
+                previous=self.reward_wallet,
             )
 
         for charger in chargers:
@@ -533,11 +689,15 @@ If this issue persists, please contact the developer."
                     lambda charger=charger: self.api.async_get_charger_state(charger),
                     None,
                     f"state for {ppid}",
+                    previous=self.charger_states.get(ppid),
+                    live=True,
                 ),
                 self.__async_domain_optional(
                     lambda charger=charger: self.api.async_get_active_boost(charger),
                     None,
                     f"active boost for {ppid}",
+                    previous=self.boost_states.get(ppid),
+                    live=True,
                 ),
                 self.__async_domain_optional(
                     lambda charger=charger: self.api.async_get_charger_smart_charging(
@@ -545,6 +705,8 @@ If this issue persists, please contact the developer."
                     ),
                     None,
                     f"smart charging for {ppid}",
+                    previous=self.smart_charging_states.get(ppid),
+                    live=True,
                 ),
                 self.__async_domain_optional(
                     lambda charger=charger: self.api.async_get_charger_schedules(
@@ -552,6 +714,7 @@ If this issue persists, please contact the developer."
                     ),
                     None,
                     f"schedules for {ppid}",
+                    previous=self.schedules.get(ppid),
                 ),
             )
             if state is None:
@@ -624,8 +787,10 @@ If this issue persists, please contact the developer."
                 continue
             results = await asyncio.gather(
                 *(
-                    self.__async_domain_optional(factory, default, name)
-                    for _, factory, default, name in slow_updates
+                    self.__async_domain_optional(
+                        factory, default, name, previous=cache.get(ppid, default)
+                    )
+                    for cache, factory, default, name in slow_updates
                 )
             )
             for (cache, _, _, _), result in zip(slow_updates, results, strict=True):

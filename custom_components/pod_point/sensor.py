@@ -682,7 +682,10 @@ class PodPointAccountBalanceEntity(CoordinatorEntity, SensorEntity):
     @property
     def unique_id(self):
         """Return a unique ID to use for this entity."""
-        return f"{DOMAIN}_{self.config_entry.entry_id}_account_balance"
+        return (
+            self.coordinator.account_uid
+            or f"{DOMAIN}_{self.config_entry.entry_id}_account_balance"
+        )
 
     @property
     def available(self) -> bool:

@@ -34,6 +34,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.pod_point.const import CONF_USE_LEGACY_API, DOMAIN
 from custom_components.pod_point.coordinator import (
+    SLOW_RETRY_INTERVAL,
+    STALE_LIMIT,
     ChargerMetrics,
     PodPointDataUpdateCoordinator,
     UpdateFailed,
@@ -644,8 +646,9 @@ async def test_failed_new_history_refresh_preserves_completed_cache(
         503, "response omitted"
     )
 
-    with pytest.raises(UpdateFailed):
-        await coordinator._async_update_data()
+    await coordinator.async_refresh()
+
+    assert coordinator.last_update_success
 
     assert coordinator.completed_sessions["PSL-123456"] == cached
 
@@ -734,8 +737,9 @@ async def test_failed_live_charge_refresh_preserves_cached_history(
     cached_refresh = coordinator._last_charge_refresh
     coordinator.api.async_get_charges.side_effect = ApiConnectionError("temporary")
 
-    with pytest.raises(UpdateFailed):
-        await coordinator._async_update_data()
+    await coordinator.async_refresh()
+
+    assert coordinator.last_update_success
 
     assert live_charge_ids(coordinator, "PSL-123456") == cached_ids
     assert coordinator._last_charge_refresh == cached_refresh
@@ -874,22 +878,163 @@ async def test_removed_charger_prunes_per_charger_caches(hass, bypass_get_data):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "error",
-    [APIError(503, "response omitted"), ApiConnectionError("temporary")],
-)
-async def test_optional_endpoint_transient_failure_fails_update(
+@pytest.mark.parametrize("error", [APIError(403, "omitted"), APIError(503, "omitted")])
+async def test_optional_endpoint_failure_does_not_block_setup(
     hass, bypass_get_data, error
 ):
-    """5xx and connection errors are neither suppressed nor negatively cached."""
+    """A charger can be used without its extras, which are tried again sooner."""
     coordinator = await subject(hass)
     coordinator.api.async_get_reward_wallet = AsyncMock(side_effect=error)
 
-    with pytest.raises(UpdateFailed):
-        await coordinator._async_update_data()
+    await coordinator.async_refresh()
 
+    assert coordinator.last_update_success
+    assert coordinator.reward_wallet is None
     coordinator.api.async_get_reward_wallet.assert_awaited_once()
-    assert "reward wallet" not in coordinator._unsupported_until
+
+    await coordinator.async_refresh()
+    coordinator.api.async_get_reward_wallet.assert_awaited_once()
+
+    coordinator._last_hourly_refresh -= SLOW_RETRY_INTERVAL
+    coordinator.api.async_get_reward_wallet.side_effect = None
+    await coordinator.async_refresh()
+    assert coordinator.reward_wallet is not None
+    assert coordinator._failing_since == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method",
+    [
+        "async_get_user",
+        "async_get_reward_wallet",
+        "async_get_tariffs",
+        "async_get_smart_charging_preferences",
+        "async_get_remote_lock",
+        "async_get_delegated_vehicles",
+        "async_get_firmware",
+        "async_get_manual_schedules",
+        "async_get_connectivity_status_v2",
+        "async_get_charger_charge_overrides",
+        "async_get_delegated_control",
+    ],
+)
+@pytest.mark.parametrize("error", [APIError(403, "x"), ApiConnectionError("x")])
+async def test_one_failing_request_keeps_last_values(
+    hass, bypass_get_data, method, error
+):
+    """One failing request affects neither the other values nor its own last one."""
+    coordinator = await subject(hass)
+    coordinator.api.async_get_tariffs = AsyncMock(return_value=["tariff"])
+    await coordinator.async_refresh()
+    values = (
+        "user",
+        "reward_wallet",
+        "tariffs",
+        "smart_charging_preferences",
+        "remote_locks",
+        "delegated_vehicles",
+        "firmware",
+        "schedules",
+        "charger_states",
+        "boost_states",
+        "smart_charging_states",
+        "basic_charging_modes",
+    )
+    before = {name: deepcopy(getattr(coordinator, name)) for name in values}
+
+    coordinator._last_hourly_refresh = None
+    coordinator._last_remote_lock_refresh = None
+    coordinator._last_firmware_refresh = None
+    with patch.object(coordinator.api, method, side_effect=error) as request:
+        await coordinator.async_refresh()
+
+    request.assert_awaited()
+    assert coordinator.last_update_success
+    for name in values:
+        assert str(getattr(coordinator, name).__class__) == str(before[name].__class__)
+    assert coordinator.tariffs == before["tariffs"]
+    assert coordinator.charger_states == before["charger_states"]
+    assert coordinator.boost_states == before["boost_states"]
+    assert coordinator.basic_charging_modes == before["basic_charging_modes"]
+    assert coordinator.smart_charging_states.keys() == {"PSL-123456"}
+    assert coordinator.firmware.keys() == {"PSL-123456"}
+    assert coordinator.user is not None
+
+
+@pytest.mark.asyncio
+async def test_live_state_is_not_kept_for_long(hass, bypass_get_data):
+    """A charger whose state cannot be fetched is eventually unavailable."""
+    coordinator = await subject(hass)
+    await coordinator.async_refresh()
+    with patch.object(
+        coordinator.api,
+        "async_get_connectivity_status_v2",
+        side_effect=APIError(500, "x"),
+    ):
+        await coordinator.async_refresh()
+        assert coordinator.last_update_success
+        coordinator._failing_since["state for PSL-123456"] -= STALE_LIMIT
+        await coordinator.async_refresh()
+        assert not coordinator.last_update_success
+        assert coordinator.online is False
+
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [403, 429])
+async def test_last_values_are_kept_while_blocked(hass, bypass_get_data, status):
+    """Being told to slow down only matters once it has lasted for too long."""
+    coordinator = await subject(hass)
+    await coordinator.async_refresh()
+    with patch.object(
+        coordinator.api, "async_get_chargers", side_effect=APIError(status, "x")
+    ):
+        await coordinator.async_refresh()
+        assert coordinator.last_update_success
+        assert coordinator.online is True
+        assert coordinator.data
+        coordinator._blocked_since -= STALE_LIMIT
+        await coordinator.async_refresh()
+        assert not coordinator.last_update_success
+
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success
+    assert coordinator._blocked_since is None
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_stops_the_update(hass, bypass_get_data):
+    """No further requests are sent after one is refused for sending too many."""
+    coordinator = await subject(hass)
+    await coordinator.async_refresh()
+    with (
+        patch.object(
+            coordinator.api,
+            "async_get_delegated_vehicles",
+            side_effect=APIError(429, "x"),
+        ),
+        patch.object(coordinator.api, "async_get_connectivity_status_v2") as later,
+    ):
+        await coordinator.async_refresh()
+    assert coordinator.last_update_success
+    later.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [AuthError(503, "x"), SessionError(429, "x")])
+async def test_temporary_sign_in_failure_does_not_ask_for_credentials(
+    hass, bypass_get_data, error
+):
+    """An outage of the sign-in service says nothing about the password."""
+    coordinator = await subject(hass)
+    with (
+        patch.object(coordinator.api, "async_get_chargers", side_effect=error),
+        pytest.raises(UpdateFailed),
+    ):
+        await coordinator._async_update_data()
 
 
 # Test refreshes with connection errors fail as expected

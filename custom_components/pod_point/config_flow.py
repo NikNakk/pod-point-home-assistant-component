@@ -26,6 +26,7 @@ from .const import (
     DOMAIN,
     PLATFORMS,
 )
+from .coordinator import is_temporary_auth_error
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -195,6 +196,8 @@ class PodPointFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             if not await client.async_charger_credentials_verified():
                 raise InvalidAuth
         except (AuthError, SessionError) as err:
+            if is_temporary_auth_error(err):
+                raise CannotConnect from err
             raise InvalidAuth from err
         except ApiConnectionError as err:
             raise CannotConnect from err

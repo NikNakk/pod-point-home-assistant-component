@@ -94,22 +94,22 @@ async def test_cable_connection_sensor(hass, bypass_get_data):
     assert "pod_point_PSL-123456_cable_status" == status.unique_id
     assert "Cable Status" == status.name
 
-    status.extra_attrs[ATTR_STATE] = "charging"
-    assert status.is_on is True
+    for state, plugged_in in (
+        (StateValue.CHARGING, True),
+        (StateValue.AVAILABLE, False),
+        (StateValue.SUSPENDED_EVSE, True),
+        (StateValue.SUSPENDED_EV, True),
+        (StateValue.UNKNOWN, False),
+    ):
+        status.coordinator.charger_states[status.charger.ppid] = ChargerState(
+            connection=NormalizedStateValue(StateValue.ONLINE),
+            charging=NormalizedStateValue(state),
+        )
+        # A pending command is displayed in place of the real state
+        status.extra_attrs[ATTR_STATE] = "pending"
+        assert status.is_on is plugged_in
 
-    status.extra_attrs[ATTR_STATE] = "available"
-    assert status.is_on is False
-
-    status.extra_attrs[ATTR_STATE] = "connected-waiting-for-schedule"
-    assert status.is_on is True
-
-    status.extra_attrs[ATTR_STATE] = "suspended-evse"
-    assert status.is_on is True
-
-    status.extra_attrs[ATTR_STATE] = "suspended-ev"
-    assert status.is_on is True
-
-    status.extra_attrs[ATTR_STATE] = "foo"
+    status.coordinator.charger_states.clear()
     assert status.is_on is False
 
 

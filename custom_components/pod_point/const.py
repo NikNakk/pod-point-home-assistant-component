@@ -42,6 +42,9 @@ CONF_HTTP_DEBUG = "http_debug"
 DEFAULT_HTTP_DEBUG = False
 CONF_USE_LEGACY_API = "use_legacy_api"
 CONF_CURRENCY = "currency"
+# Stored identities, see identity.py
+CONF_POD_IDS = "pod_ids"
+CONF_ACCOUNT_UID = "account_uid"
 DEFAULT_CURRENCY = "GBP"
 
 # State attributes
