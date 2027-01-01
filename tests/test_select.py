@@ -4,10 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from podpointclient.domain import BasicChargingMode
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.pod_point.const import DOMAIN
+from custom_components.pod_point.podpointclient.domain import BasicChargingMode
 from custom_components.pod_point.select import (
     BASIC_MODE_ALWAYS_ON,
     BASIC_MODE_SCHEDULED,

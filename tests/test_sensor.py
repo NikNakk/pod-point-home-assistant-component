@@ -9,12 +9,9 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import UnitOfEnergy
-from podpointclient.domain import BoostState
-from podpointclient.reward_wallet import RewardWallet
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.pod_point.const import (
-    ATTR_STATE,
     ATTR_STATE_AVAILABLE,
     ATTR_STATE_CHARGING,
     ATTR_STATE_CONNECTED_WAITING,
@@ -27,6 +24,8 @@ from custom_components.pod_point.const import (
     ATTR_STATE_WAITING,
     DOMAIN,
 )
+from custom_components.pod_point.podpointclient.domain import BoostState
+from custom_components.pod_point.podpointclient.reward_wallet import RewardWallet
 from custom_components.pod_point.sensor import (
     PodPointAccountBalanceEntity,
     PodPointChargeOverrideEntity,
@@ -168,10 +167,10 @@ async def test_total_energy_pod_sensor(hass, bypass_get_data):
     assert SensorStateClass.TOTAL_INCREASING == total_energy.state_class
     assert 0.0 == total_energy.native_value
     assert UnitOfEnergy.KILO_WATT_HOUR == total_energy.native_unit_of_measurement
-    assert "mdi:lightning-bolt-outline" == total_energy.icon
-
-    total_energy.extra_attrs[ATTR_STATE] = "charging"
     assert "mdi:lightning-bolt" == total_energy.icon
+
+    total_energy.coordinator.charger_states.clear()
+    assert "mdi:lightning-bolt-outline" == total_energy.icon
 
     assert total_energy.options is None
 
@@ -196,7 +195,7 @@ async def test_current_energy_pod_sensor(hass, bypass_get_data):
     assert current_energy.last_reset is None
     assert "mdi:car-electric" == current_energy.icon
 
-    current_energy.extra_state_attributes[ATTR_STATE] = "foo"
+    current_energy.coordinator.charger_states.clear()
     assert "mdi:car" == current_energy.icon
 
     assert current_energy.options is None

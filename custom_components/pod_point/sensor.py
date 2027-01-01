@@ -14,12 +14,6 @@ from homeassistant.const import SIGNAL_STRENGTH_DECIBELS, UnitOfEnergy, UnitOfTi
 from homeassistant.core import callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from podpointclient.charge_mode import ChargeMode
-from podpointclient.domain import (
-    AccountCapability,
-    CapabilitySupport,
-)
-from podpointclient.user import User
 
 from .const import (
     ATTR_STATE,
@@ -44,6 +38,12 @@ from .const import (
 )
 from .coordinator import PodPointDataUpdateCoordinator
 from .entity import PodPointEntity
+from .podpointclient.charge_mode import ChargeMode
+from .podpointclient.domain import (
+    AccountCapability,
+    CapabilitySupport,
+)
+from .podpointclient.user import User
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -682,7 +682,10 @@ class PodPointAccountBalanceEntity(CoordinatorEntity, SensorEntity):
     @property
     def unique_id(self):
         """Return a unique ID to use for this entity."""
-        return f"{DOMAIN}_{self.config_entry.entry_id}_account_balance"
+        return (
+            self.coordinator.account_uid
+            or f"{DOMAIN}_{self.config_entry.entry_id}_account_balance"
+        )
 
     @property
     def available(self) -> bool:

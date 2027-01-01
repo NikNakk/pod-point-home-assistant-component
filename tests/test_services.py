@@ -5,8 +5,6 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.helpers import device_registry as dr
-from podpointclient.domain import ChargerSchedule
-from podpointclient.errors import RequestValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.pod_point.const import (
@@ -14,6 +12,8 @@ from custom_components.pod_point.const import (
     SERVICE_CHARGE_NOW,
     SERVICE_SET_SCHEDULE,
 )
+from custom_components.pod_point.podpointclient.domain import ChargerSchedule
+from custom_components.pod_point.podpointclient.errors import RequestValidationError
 from custom_components.pod_point.services import PodPointServiceException
 
 from .const import MOCK_CONFIG
@@ -57,7 +57,9 @@ async def test_charge_now_service_with_data(hass, bypass_get_data):
 
     # Functions/objects can be patched directly in test code as well and can be used to test
     # additional things, like whether a function was called or what arguments it was called with
-    with patch("podpointclient.client.PodPointClient.async_start_boost") as title_func:
+    with patch(
+        "custom_components.pod_point.podpointclient.client.PodPointClient.async_start_boost"
+    ) as title_func:
         await hass.services.async_call(
             DOMAIN,
             SERVICE_CHARGE_NOW,
@@ -128,7 +130,7 @@ async def test_charge_now_service_targets_device(hass, bypass_get_data):
     assert device is not None
 
     with patch(
-        "podpointclient.client.PodPointClient.async_start_boost"
+        "custom_components.pod_point.podpointclient.client.PodPointClient.async_start_boost"
     ) as create_override:
         await hass.services.async_call(
             DOMAIN,

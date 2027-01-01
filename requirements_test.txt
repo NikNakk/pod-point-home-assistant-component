@@ -5,3 +5,6 @@ pytest-socket
 pytest-timeout
 aiodhcpwatcher
 voluptuous-serialize
+# The Home Assistant test plugin patches habluetooth.util.recover_adapter, which 10
+# renamed. Remove once the plugin supports it
+habluetooth<10

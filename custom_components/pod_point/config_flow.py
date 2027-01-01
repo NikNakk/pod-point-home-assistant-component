@@ -10,8 +10,6 @@ from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-from podpointclient.client import PodPointClient
-from podpointclient.errors import ApiConnectionError, AuthError, SessionError
 
 from .const import (
     CONF_CURRENCY,
@@ -26,6 +24,9 @@ from .const import (
     DOMAIN,
     PLATFORMS,
 )
+from .coordinator import is_temporary_auth_error
+from .podpointclient.client import PodPointClient
+from .podpointclient.errors import ApiConnectionError, AuthError, SessionError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,7 +43,6 @@ class PodPointFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     """Config flow for Pod Point."""
 
     VERSION = 1
-    CONNECTION_CLASS = config_entries.CONN_CLASS_CLOUD_POLL
 
     def __init__(self):
         """Initialize."""
@@ -195,6 +195,8 @@ class PodPointFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             if not await client.async_charger_credentials_verified():
                 raise InvalidAuth
         except (AuthError, SessionError) as err:
+            if is_temporary_auth_error(err):
+                raise CannotConnect from err
             raise InvalidAuth from err
         except ApiConnectionError as err:
             raise CannotConnect from err

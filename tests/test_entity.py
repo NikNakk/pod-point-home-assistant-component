@@ -2,21 +2,26 @@
 
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
-from podpointclient.charge_mode import ChargeMode
-from podpointclient.domain import (
-    ChargerRef,
-    ChargerSchedule,
-    ChargerState,
-    NormalizedStateValue,
-    StateValue,
-)
-from podpointclient.schedule import ScheduleStatus
+from freezegun import freeze_time
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.pod_point.const import DOMAIN
-from custom_components.pod_point.entity import PodPointEntity
+from custom_components.pod_point.entity import PENDING_LIMIT, PodPointEntity
+from custom_components.pod_point.podpointclient.charge_mode import ChargeMode
+from custom_components.pod_point.podpointclient.domain import (
+    BoostState,
+    ChargerRef,
+    ChargerSchedule,
+    ChargerSource,
+    ChargerState,
+    NormalizedStateValue,
+    StateValue,
+    basic_charging_mode_from_boost,
+)
+from custom_components.pod_point.podpointclient.schedule import ScheduleStatus
 
 from .const import MOCK_CONFIG
 from .test_coordinator import subject_with_data as coordinator_with_data
@@ -243,3 +248,97 @@ async def test_pod_point_entity(hass, bypass_get_data):
     )
     entity._PodPointEntity__update_attrs()
     assert entity.state == "pending"
+
+    # The charger may never send anything in reply to the command
+    entity.coordinator.pending_request_at[entity.charger.ppid] = (
+        datetime.now(tz=UTC) - PENDING_LIMIT
+    )
+    entity._PodPointEntity__update_attrs()
+    assert entity.state == "out-of-service"
+    assert entity.coordinator.pending_request_at == {}
+
+
+def set_boost(entity: PodPointEntity, *, timed: bool) -> None:
+    """Start a boost, or charge for an unlimited time."""
+    ppid = entity.charger.ppid
+    boost = BoostState(ppid=ppid, active=True, timed=timed)
+    entity.coordinator.boost_states[ppid] = boost
+    entity.coordinator.basic_charging_modes[ppid] = basic_charging_mode_from_boost(
+        boost
+    )
+
+
+@pytest.mark.asyncio
+async def test_boost_overrides_smart_charging(hass, bypass_get_data):
+    """A boost started while smart charging is on is still a boost."""
+    entity = await setup_entity(hass)
+    entity.coordinator.smart_charging_states[entity.charger.ppid] = SimpleNamespace(
+        status="ACTIVE"
+    )
+    assert entity.charge_mode == ChargeMode.SMART
+    set_boost(entity, timed=True)
+    assert entity.charge_mode == ChargeMode.OVERRIDE
+
+
+@pytest.mark.asyncio
+async def test_home_charger_waits_for_its_schedule(hass, bypass_get_data):
+    """The status of a Home API charger takes account of its basic schedule."""
+    entity = await setup_entity(hass)
+    ppid = entity.charger.ppid
+    object.__setattr__(entity.charger, "source", ChargerSource.HOME)
+    entity.coordinator.schedules[ppid] = [
+        schedule(day, "00:00:00", day, "00:00:01", ScheduleStatus(is_active=True))
+        for day in range(1, 8)
+    ]
+
+    def displayed(state: StateValue) -> str:
+        entity.coordinator.charger_states[ppid] = ChargerState(
+            connection=NormalizedStateValue(StateValue.ONLINE),
+            charging=NormalizedStateValue(state),
+        )
+        entity._PodPointEntity__update_attrs()
+        return entity.state
+
+    with freeze_time("2026-07-01 12:00:00+00:00"):
+        assert displayed(StateValue.AVAILABLE) == "waiting-for-schedule"
+        # Charging from solar power, for example
+        assert displayed(StateValue.CHARGING) == "charging"
+        assert displayed(StateValue.SUSPENDED_EVSE) == "suspended-evse"
+
+        entity.coordinator.smart_charging_states[ppid] = SimpleNamespace(
+            status="ACTIVE"
+        )
+        assert displayed(StateValue.AVAILABLE) == "available"
+        entity.coordinator.smart_charging_states.clear()
+
+        set_boost(entity, timed=False)
+        assert displayed(StateValue.AVAILABLE) == "available"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("now", "allowed"),
+    [
+        # 2026-07-01 is a Wednesday, and London is an hour ahead of UTC
+        ("2026-07-01 21:59:00+00:00", False),
+        ("2026-07-01 22:00:00+00:00", True),
+        ("2026-07-02 05:59:00+00:00", True),
+        ("2026-07-02 06:00:00+00:00", False),
+        # From Sunday into Monday
+        ("2026-07-06 02:00:00+00:00", True),
+    ],
+)
+@pytest.mark.parametrize("reported", ["UTC", "Europe/London", None])
+async def test_overnight_schedule(hass, bypass_get_data, now, allowed, reported):
+    """A window lasts past midnight, in the charger's local time."""
+    await hass.config.async_set_time_zone("Europe/London")
+    entity = await setup_entity(hass)
+    object.__setattr__(entity.charger, "timezone", reported)
+    entity.coordinator.schedules[entity.charger.ppid] = [
+        schedule(
+            day, "23:00:00", day % 7 + 1, "07:00:00", ScheduleStatus(is_active=True)
+        )
+        for day in range(1, 8)
+    ]
+    with freeze_time(now):
+        assert entity.charging_allowed is allowed

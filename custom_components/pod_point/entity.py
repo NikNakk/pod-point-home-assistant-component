@@ -1,21 +1,13 @@
 """PodPointEntity class"""
 
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import callback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from podpointclient.charge_mode import ChargeMode
-from podpointclient.domain import (
-    BasicChargingMode,
-    CapabilitySupport,
-    ChargerCapability,
-    ChargerRef,
-    ChargerSchedule,
-)
 
 from .const import (
     APP_IMAGE_URL_BASE,
@@ -29,13 +21,58 @@ from .const import (
     ATTR_STATE_SUSPENDED_EVSE,
     ATTR_STATE_WAITING,
     ATTRIBUTION,
-    CHARGING_FLAG,
     DOMAIN,
     NAME,
 )
 from .coordinator import ChargerMetrics, PodPointDataUpdateCoordinator
+from .podpointclient.charge_mode import ChargeMode
+from .podpointclient.domain import (
+    BasicChargingMode,
+    ChargerRef,
+    ChargerSchedule,
+    ChargerSource,
+    StateValue,
+)
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
+
+
+# How long to wait for the charger to acknowledge a command
+PENDING_LIMIT = timedelta(minutes=10)
+
+_DAY = timedelta(days=1)
+_WEEK = timedelta(days=7)
+
+
+def _in_window(schedule: ChargerSchedule, now: datetime) -> bool:
+    """Return whether a weekly schedule window contains a local time."""
+
+    def since_midnight(value: str) -> timedelta:
+        hours, minutes, *seconds = (int(part) for part in value.split(":"))
+        return timedelta(hours=hours, minutes=minutes, seconds=sum(seconds))
+
+    try:
+        start = since_midnight(schedule.start_time)
+        length = (
+            since_midnight(schedule.end_time)
+            - start
+            + _DAY * ((schedule.end_day - schedule.start_day) % 7)
+        )
+        elapsed = (
+            _DAY * (now.isoweekday() - schedule.start_day)
+            + timedelta(
+                hours=now.hour,
+                minutes=now.minute,
+                seconds=now.second,
+                microseconds=now.microsecond,
+            )
+            - start
+        ) % _WEEK
+    except (AttributeError, TypeError, ValueError):
+        return False
+    if length < timedelta(0):
+        length += _DAY
+    return elapsed < length
 
 
 class PodPointEntity(CoordinatorEntity):
@@ -87,7 +124,13 @@ class PodPointEntity(CoordinatorEntity):
         is_manual_charge_mode = self.charge_mode == ChargeMode.MANUAL
         charging_not_allowed = self.charging_allowed is False
         should_be_waiting_state = is_available_state and charging_not_allowed
-        should_be_connected_waiting_state = is_charging_state and charging_not_allowed
+        # The Home API reports what the connector is really doing, such as charging
+        # outside the schedule from solar power
+        should_be_connected_waiting_state = (
+            is_charging_state
+            and charging_not_allowed
+            and charger.source is not ChargerSource.HOME
+        )
         should_be_available = is_available_state and (
             is_override_charge_mode or is_manual_charge_mode
         )
@@ -102,7 +145,9 @@ class PodPointEntity(CoordinatorEntity):
         )
         pending_at = self.coordinator.pending_request_at.get(charger.ppid)
         should_be_pending = pending_at is not None and (
-            self.last_message_at is None or pending_at > self.last_message_at
+            (self.last_message_at is None or pending_at > self.last_message_at)
+            # The charger may have had no reason to send anything, or be offline
+            and datetime.now(UTC) - pending_at < PENDING_LIMIT
         )
         if pending_at is not None and not should_be_pending:
             self.coordinator.pending_request_at.pop(charger.ppid, None)
@@ -171,7 +216,7 @@ class PodPointEntity(CoordinatorEntity):
     @property
     def unique_id(self):
         """Return a unique ID to use for this entity."""
-        return f"{DOMAIN}_{self.charger.ppid}"
+        return self.coordinator.charger_unique_id(self.charger.ppid)
 
     @property
     def available(self) -> bool:
@@ -211,21 +256,13 @@ class PodPointEntity(CoordinatorEntity):
     def charging_allowed(self) -> bool:
         """Is charging allowed by schedule?"""
         charger = self.charger
-        if (
-            charger is not None
-            and charger.capability(ChargerCapability.LEGACY_SCHEDULING)
-            is CapabilitySupport.UNSUPPORTED
-        ):
-            # Pod Home connectivity is authoritative. Legacy schedules are not
-            # available to, or used by, the current app.
+        # Pod Point decide when to charge, so the schedule has no effect
+        if self.smart_charging_active or self.charge_mode == ChargeMode.MANUAL:
             return True
+
         schedules: list[ChargerSchedule] = self.coordinator.schedules.get(
             charger.ppid, []
         )
-
-        # Are we in 'manual' mode?
-        if self.charge_mode == ChargeMode.MANUAL:
-            return True
 
         # No schedules are found, we will assume we can charge
         if len(schedules) <= 0:
@@ -236,74 +273,33 @@ class PodPointEntity(CoordinatorEntity):
         if boost is not None and boost.active:
             return True
 
-        try:
-            timezone = ZoneInfo(
-                charger.timezone or self.coordinator.hass.config.time_zone
-            )
-        except ZoneInfoNotFoundError:
-            timezone = ZoneInfo("UTC")
-        now = datetime.now(timezone)
-        weekday = now.weekday() + 1
-        schedule_for_day: ChargerSchedule = next(
-            (schedule for schedule in schedules if schedule.start_day == weekday),
-            None,
-        )
-
-        # If no schedule is set for our day, return False early, there should always be a
-        # schedule for each day, even if it is inactive
-        if schedule_for_day is None:
-            return False
-
-        schedule_active = schedule_for_day.is_active
-
-        # If schedule_active is None, there was a problem. we will return False
-        if schedule_active is None:
-            return False
-
-        # If the schedule for this day is not active, we can charge
-        if schedule_active is False:
+        now = datetime.now(self._schedule_timezone())
+        # A window can have started on an earlier day, such as 23:00 to 07:00
+        if any(
+            schedule.is_active and _in_window(schedule, now) for schedule in schedules
+        ):
             return True
 
-        def to_int(stringy_int):
-            return int(stringy_int)
-
-        start_time = list(map(to_int, schedule_for_day.start_time.split(":")))
-        start_date = now.replace(
-            hour=start_time[0], minute=start_time[1], second=start_time[2]
+        # Charging is allowed at any time on a day whose schedule is switched off.
+        # A day which has no schedule, or one of unknown state, is a problem.
+        return any(
+            schedule.start_day == now.isoweekday() and schedule.is_active is False
+            for schedule in schedules
         )
 
-        end_time = list(map(to_int, schedule_for_day.end_time.split(":")))
-        end_day = schedule_for_day.end_day
-        end_date = None
-        if end_day < weekday:
-            # roll into next week
-            end_time = end_date = now.replace(
-                hour=end_time[0], minute=end_time[1], second=end_time[2]
-            )
+    def _schedule_timezone(self) -> tzinfo:
+        """Return the time zone which the charger's schedule times are in.
 
-            # How many days do we add to the current date to get to the desired end day?
-            day_offset = (7 - weekday) + (end_day - 1)
-            end_date = end_time + timedelta(days=day_offset)
-        elif end_day > weekday:
-            day_offset = end_day - weekday
-
-            end_time = end_date = now.replace(
-                hour=end_time[0], minute=end_time[1], second=end_time[2]
-            )
-            end_date = end_time + timedelta(days=day_offset)
-        else:
-            end_date = now.replace(
-                hour=end_time[0], minute=end_time[1], second=end_time[2]
-            )
-
-        # Problem creating the end_date, so we will exit with False
-        if end_date is None:
-            return False
-
-        in_range = start_date <= now <= end_date
-
-        # Are we within the range for today?
-        return in_range
+        UK chargers report "UTC" although their schedules keep to local time in
+        summer, so that is taken to mean Home Assistant's own time zone.
+        """
+        name = self.charger.timezone
+        if not name or name == "UTC":
+            name = self.coordinator.hass.config.time_zone
+        try:
+            return ZoneInfo(name)
+        except ZoneInfoNotFoundError:
+            return ZoneInfo("UTC")
 
     @property
     def unit_id(self) -> int:
@@ -339,12 +335,12 @@ class PodPointEntity(CoordinatorEntity):
     @property
     def connected(self) -> bool:
         """Return whether the charger is connected to a vehicle."""
-        status = self.extra_state_attributes.get(ATTR_STATE, "")
-        return status in (
-            CHARGING_FLAG,
-            ATTR_STATE_CONNECTED_WAITING,
-            ATTR_STATE_SUSPENDED_EV,
-            ATTR_STATE_SUSPENDED_EVSE,
+        # Not the displayed state, which a pending command hides
+        state = self.coordinator.charger_states.get(self.charger.ppid)
+        return state is not None and state.charging.value in (
+            StateValue.CHARGING,
+            StateValue.SUSPENDED_EV,
+            StateValue.SUSPENDED_EVSE,
         )
 
     @property
@@ -371,6 +367,9 @@ class PodPointEntity(CoordinatorEntity):
     @property
     def charge_mode(self) -> ChargeMode | None:
         """Return the integration's established mode over canonical state."""
+        # A boost applies even while smart charging is on
+        if self.timed_charge_override_active:
+            return ChargeMode.OVERRIDE
         if self.smart_charging_active:
             return ChargeMode.SMART
         mode = self.coordinator.basic_charging_modes.get(self.charger.ppid)

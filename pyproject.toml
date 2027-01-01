@@ -1,0 +1,10 @@
+# The bundled client is an unmodified copy, which is checked and tested in its own
+# repository
+[tool.ruff]
+extend-exclude = ["custom_components/pod_point/podpointclient"]
+
+[tool.black]
+extend-exclude = "/custom_components/pod_point/podpointclient/"
+
+[tool.coverage.run]
+omit = ["custom_components/pod_point/podpointclient/*"]

@@ -174,8 +174,13 @@ If you want to add Pod Point stats to the built in energy dashboard, you should 
 
 ## Pod Home API behavior
 
-Existing charger entities retain their unique IDs when moving from the legacy API
-to the Home API. This avoids creating duplicate entities during migration.
+Charger entities have the same unique IDs as in the upstream integration, whichever
+API is used. This avoids creating duplicate entities when moving between the two.
+Earlier betas of this fork used different IDs, which are migrated in place at startup.
+
+If one Home API request fails, the last values are kept and everything else carries
+on. Live charger state is kept for at most 15 minutes, as are all values while Pod
+Point temporarily refuse requests from an account which has sent too many.
 
 The Smart charging priority selector mirrors the app. “Prioritise a complete
 charge” sets the preference to the highest configured tariff-period price, while
@@ -200,6 +205,38 @@ objects and leaves collection-level validation—including overnight overlap and
 24-hour limits—to `podpointclient`. Smart charging must be inactive. The action
 checks the cached mode for an immediate error, and the library checks the live
 mode again immediately before replacing the schedule.
+
+### Moving to the upstream integration
+
+Upstream supports Pod Home chargers from version 4.0.0. To move without duplicating
+your entities:
+
+1. Take a backup.
+2. Update this fork to a version which includes the unique ID migration, and restart
+   Home Assistant **before** installing upstream.
+3. Check that the migration has worked: the log must not contain "Unable to migrate",
+   and no entity should be missing. The pod ID comes from the legacy API, so if that
+   was unavailable, restart again later. With debug logging on, this is logged as
+   "Unable to look up pod IDs".
+4. Replace this fork with upstream in HACS, and restart. Do not delete the Pod Point
+   entry from **Devices & services**.
+
+Entities which both have keep their entity IDs, settings and history. Upstream has no
+equivalent of these, so they become unavailable or are removed:
+
+- the Charge now switch and its duration (use the `pod_point.charge_now` action)
+- smart charging priority and maximum price, and the cheapest tariff
+- reward wallet, remote off-mode, connection quality and Pod Home smart charging status
+- the `pod_point.set_schedule` action
+
+Automations which set or check the Basic charging mode need changing, as its options
+are `scheduled` and `always_on` upstream rather than `Scheduled` and `Always on`. The
+charge mode sensor also shows `Scheduled` there when smart charging is off, where this
+fork shows `Smart`.
+
+To return to this fork, use 3.0.0-beta.9 or later. Earlier versions fail to load after
+upstream has been installed, with "Invalid handler specified", because the two client
+libraries overwrite each other.
 
 ### Legacy API compatibility
 

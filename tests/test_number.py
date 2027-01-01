@@ -4,13 +4,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from podpointclient.domain import BasicChargingMode, BoostState
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.pod_point.const import DOMAIN
 from custom_components.pod_point.number import (
     PodPointChargeNowDurationNumber,
     PodPointSmartChargingMaxPriceNumber,
+)
+from custom_components.pod_point.podpointclient.domain import (
+    BasicChargingMode,
+    BoostState,
 )
 
 from .const import MOCK_CONFIG
