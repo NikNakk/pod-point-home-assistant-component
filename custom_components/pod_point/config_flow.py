@@ -10,8 +10,6 @@ from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-from podpointclient.client import PodPointClient
-from podpointclient.errors import ApiConnectionError, AuthError, SessionError
 
 from .const import (
     CONF_CURRENCY,
@@ -27,6 +25,8 @@ from .const import (
     PLATFORMS,
 )
 from .coordinator import is_temporary_auth_error
+from .podpointclient.client import PodPointClient
+from .podpointclient.errors import ApiConnectionError, AuthError, SessionError
 
 _LOGGER = logging.getLogger(__name__)
 

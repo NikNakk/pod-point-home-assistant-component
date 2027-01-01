@@ -7,10 +7,10 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.helpers.entity import EntityCategory
-from podpointclient.domain import StateValue
 
 from .coordinator import PodPointDataUpdateCoordinator
 from .entity import PodPointEntity
+from .podpointclient.domain import StateValue
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 

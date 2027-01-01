@@ -6,8 +6,12 @@ from types import SimpleNamespace
 
 import pytest
 from freezegun import freeze_time
-from podpointclient.charge_mode import ChargeMode
-from podpointclient.domain import (
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.pod_point.const import DOMAIN
+from custom_components.pod_point.entity import PENDING_LIMIT, PodPointEntity
+from custom_components.pod_point.podpointclient.charge_mode import ChargeMode
+from custom_components.pod_point.podpointclient.domain import (
     BoostState,
     ChargerRef,
     ChargerSchedule,
@@ -17,11 +21,7 @@ from podpointclient.domain import (
     StateValue,
     basic_charging_mode_from_boost,
 )
-from podpointclient.schedule import ScheduleStatus
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-
-from custom_components.pod_point.const import DOMAIN
-from custom_components.pod_point.entity import PENDING_LIMIT, PodPointEntity
+from custom_components.pod_point.podpointclient.schedule import ScheduleStatus
 
 from .const import MOCK_CONFIG
 from .test_coordinator import subject_with_data as coordinator_with_data

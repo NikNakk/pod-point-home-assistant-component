@@ -1,8 +1,8 @@
 """Constants for pod_point."""
 
 from homeassistant.const import Platform
-from podpointclient.version import __version__ as pod_point_client_version
 
+from .podpointclient.version import __version__ as pod_point_client_version
 from .version import __version__ as integration_version
 
 # Base component constants

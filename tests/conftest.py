@@ -19,10 +19,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from podpointclient.charge_history import ChargeHistory
-from podpointclient.charger import Charger
-from podpointclient.errors import AuthError
-from podpointclient.factories import (
+
+from custom_components.pod_point.podpointclient.charge_history import ChargeHistory
+from custom_components.pod_point.podpointclient.charger import Charger
+from custom_components.pod_point.podpointclient.errors import AuthError
+from custom_components.pod_point.podpointclient.factories import (
     ChargeFactory,
     ConnectivityStatusFactory,
     FirmwareFactory,
@@ -128,77 +129,83 @@ def bypass_get_data_fixture():
     delegated_control = SimpleNamespace(status="INACTIVE")
     with (
         patch(
-            "podpointclient.client.PodPointClient.async_get_all_pods", return_value=pods
-        ),
-        patch("podpointclient.client.PodPointClient.async_get_pod", return_value=pod),
-        patch(
-            "podpointclient.client.PodPointClient.async_set_schedule", return_value=True
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_all_pods",
+            return_value=pods,
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_all_charges",
-            return_value=charges,
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_pod",
+            return_value=pod,
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_charges",
-            return_value=charges,
-        ),
-        patch(
-            "podpointclient.client.PodPointClient.async_charger_credentials_verified",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_set_schedule",
             return_value=True,
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_firmware",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_all_charges",
+            return_value=charges,
+        ),
+        patch(
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_charges",
+            return_value=charges,
+        ),
+        patch(
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_charger_credentials_verified",
+            return_value=True,
+        ),
+        patch(
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_firmware",
             return_value=firmware,
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_user",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_user",
             return_value=user,
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_connectivity_status",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_connectivity_status",
             return_value=connectivity_status,
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_chargers",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_chargers",
             return_value=[charger],
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_connectivity_status_v2",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_connectivity_status_v2",
             return_value=connectivity_v2,
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_tariffs", return_value=[]
-        ),
-        patch(
-            "podpointclient.client.PodPointClient.async_get_charger_charge_overrides",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_tariffs",
             return_value=[],
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_delegated_control",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_charger_charge_overrides",
+            return_value=[],
+        ),
+        patch(
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_delegated_control",
             return_value=delegated_control,
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_manual_schedules",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_manual_schedules",
             return_value=[],
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_smart_charging_preferences",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_smart_charging_preferences",
             return_value=None,
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_remote_lock",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_remote_lock",
             return_value=None,
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_delegated_vehicles",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_delegated_vehicles",
             return_value=[],
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_reward_wallet",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_reward_wallet",
             return_value=None,
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_charge_history",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_charge_history",
             return_value=completed_history,
         ),
     ):
@@ -215,19 +222,19 @@ def error_get_data_fixture():
 
     with (
         patch(
-            "podpointclient.client.PodPointClient.async_get_all_pods",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_all_pods",
             side_effect=AuthError(401, "AUTH_ERROR_MESSAGE"),
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_user",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_user",
             return_value=user,
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_get_chargers",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_chargers",
             side_effect=AuthError(401, "AUTH_ERROR_MESSAGE"),
         ),
         patch(
-            "podpointclient.client.PodPointClient.async_charger_credentials_verified",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_charger_credentials_verified",
             side_effect=AuthError(401, "AUTH_ERROR_MESSAGE"),
         ),
     ):

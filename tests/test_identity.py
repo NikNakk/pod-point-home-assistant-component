@@ -6,7 +6,6 @@ import pytest
 from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from podpointclient.errors import APIError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.pod_point.const import (
@@ -15,6 +14,7 @@ from custom_components.pod_point.const import (
     CONF_USE_LEGACY_API,
     DOMAIN,
 )
+from custom_components.pod_point.podpointclient.errors import APIError
 
 from .const import MOCK_CONFIG
 
@@ -22,7 +22,7 @@ PPID = "PSL-123456"
 OLD = f"{DOMAIN}_{PPID}"
 NEW = f"{DOMAIN}_12234_{PPID}"
 ACCOUNT_UID = "1a756c9b-dfac-4c2a-ba13-9cdcc2399366"
-GET_PODS = "podpointclient.client.PodPointClient.async_get_all_pods"
+GET_PODS = "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_all_pods"
 
 
 def add_entry(hass, data=None, options=None) -> MockConfigEntry:
@@ -191,7 +191,7 @@ async def test_legacy_charger_supplies_its_own_pod_id(hass, bypass_get_data):
     """A charger discovered through the legacy API needs no second request."""
     add_entry(hass, options={CONF_USE_LEGACY_API: True})
     with patch(
-        "podpointclient.client.PodPointClient.async_get_charge_override",
+        "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_charge_override",
         return_value=None,
     ):
         await set_up(hass)

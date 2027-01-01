@@ -9,8 +9,6 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import UnitOfEnergy
-from podpointclient.domain import BoostState
-from podpointclient.reward_wallet import RewardWallet
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.pod_point.const import (
@@ -26,6 +24,8 @@ from custom_components.pod_point.const import (
     ATTR_STATE_WAITING,
     DOMAIN,
 )
+from custom_components.pod_point.podpointclient.domain import BoostState
+from custom_components.pod_point.podpointclient.reward_wallet import RewardWallet
 from custom_components.pod_point.sensor import (
     PodPointAccountBalanceEntity,
     PodPointChargeOverrideEntity,

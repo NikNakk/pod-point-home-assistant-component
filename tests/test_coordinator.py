@@ -8,28 +8,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from podpointclient.charge_history import ChargeHistory
-from podpointclient.charger import Charger
-from podpointclient.client import PodPointClient
-from podpointclient.domain import (
-    BasicChargingMode,
-    BoostState,
-    ChargerRef,
-    ChargerSource,
-    ChargerState,
-    NormalizedStateValue,
-    StateValue,
-    charger_ref_from_pod,
-    charger_schedule_from_legacy,
-)
-from podpointclient.errors import ApiConnectionError, APIError, AuthError, SessionError
-from podpointclient.factories import (
-    ChargeFactory,
-    FirmwareFactory,
-    PodFactory,
-    UserFactory,
-)
-from podpointclient.user import User
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.pod_point.const import CONF_USE_LEGACY_API, DOMAIN
@@ -40,6 +18,33 @@ from custom_components.pod_point.coordinator import (
     PodPointDataUpdateCoordinator,
     UpdateFailed,
 )
+from custom_components.pod_point.podpointclient.charge_history import ChargeHistory
+from custom_components.pod_point.podpointclient.charger import Charger
+from custom_components.pod_point.podpointclient.client import PodPointClient
+from custom_components.pod_point.podpointclient.domain import (
+    BasicChargingMode,
+    BoostState,
+    ChargerRef,
+    ChargerSource,
+    ChargerState,
+    NormalizedStateValue,
+    StateValue,
+    charger_ref_from_pod,
+    charger_schedule_from_legacy,
+)
+from custom_components.pod_point.podpointclient.errors import (
+    ApiConnectionError,
+    APIError,
+    AuthError,
+    SessionError,
+)
+from custom_components.pod_point.podpointclient.factories import (
+    ChargeFactory,
+    FirmwareFactory,
+    PodFactory,
+    UserFactory,
+)
+from custom_components.pod_point.podpointclient.user import User
 
 from .const import MOCK_CONFIG
 from .fixtures import (

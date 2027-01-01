@@ -15,8 +15,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from podpointclient.client import PodPointClient
-from podpointclient.domain import (
+
+from .const import CONF_USE_LEGACY_API, DOMAIN
+from .podpointclient.client import PodPointClient
+from .podpointclient.domain import (
     BasicChargingMode,
     BoostState,
     ChargerRef,
@@ -26,17 +28,15 @@ from podpointclient.domain import (
     ChargeSession,
     reconcile_charge_sessions,
 )
-from podpointclient.errors import (
+from .podpointclient.errors import (
     ApiConnectionError,
     APIError,
     AuthError,
     SessionError,
     UnsupportedCapabilityError,
 )
-from podpointclient.pod import Firmware
-from podpointclient.user import User
-
-from .const import CONF_USE_LEGACY_API, DOMAIN
+from .podpointclient.pod import Firmware
+from .podpointclient.user import User
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 

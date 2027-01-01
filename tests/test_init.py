@@ -1,19 +1,24 @@
 """Test pod_point setup process."""
 
+import json
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
-from podpointclient.errors import ApiConnectionError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components import pod_point
 from custom_components.pod_point import (
     PodPointDataUpdateCoordinator,
     async_reload_entry,
 )
 from custom_components.pod_point.const import DOMAIN
+from custom_components.pod_point.podpointclient import client
+from custom_components.pod_point.podpointclient.errors import ApiConnectionError
 
 from .const import MOCK_CONFIG
 
@@ -54,11 +59,11 @@ async def test_cached_optional_data_preserves_entity_discovery(hass, bypass_get_
     wallet = SimpleNamespace(rewards={}, allowance={}, payments={})
     with (
         patch(
-            "podpointclient.client.PodPointClient.async_get_smart_charging_preferences",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_smart_charging_preferences",
             return_value=preferences,
         ) as get_preferences,
         patch(
-            "podpointclient.client.PodPointClient.async_get_reward_wallet",
+            "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_reward_wallet",
             return_value=wallet,
         ) as get_wallet,
     ):
@@ -104,9 +109,21 @@ async def test_setup_entry_connection_error(hass, bypass_get_data):
     config_entry.add_to_hass(hass)
 
     with patch(
-        "podpointclient.client.PodPointClient.async_get_user",
+        "custom_components.pod_point.podpointclient.client.PodPointClient.async_get_user",
         side_effect=ApiConnectionError("connection failed"),
     ):
         assert not await hass.config_entries.async_setup(config_entry.entry_id)
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+def test_bundled_client_is_used():
+    """Upstream's client, which has the same module name, cannot replace ours."""
+    package = Path(pod_point.__file__).parent
+    for path in package.glob("*.py"):
+        assert not re.search(
+            r"^\s*(from|import) podpointclient", path.read_text("utf-8"), re.MULTILINE
+        ), path.name
+    assert Path(client.__file__).is_relative_to(package)
+    manifest = json.loads((package / "manifest.json").read_text("utf-8"))
+    assert not any("podpoint" in item for item in manifest["requirements"])

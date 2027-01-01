@@ -234,6 +234,10 @@ are `scheduled` and `always_on` upstream rather than `Scheduled` and `Always on`
 charge mode sensor also shows `Scheduled` there when smart charging is off, where this
 fork shows `Smart`.
 
+To return to this fork, use 3.0.0-beta.9 or later. Earlier versions fail to load after
+upstream has been installed, with "Invalid handler specified", because the two client
+libraries overwrite each other.
+
 ### Legacy API compatibility
 
 The legacy Pod Point API is no longer the integration's main interface. It is used

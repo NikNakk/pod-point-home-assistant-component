@@ -14,7 +14,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import Config
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from podpointclient.client import PodPointClient
 
 from .const import (
     APP_IMAGE_URL_BASE,
@@ -29,6 +28,7 @@ from .const import (
 )
 from .coordinator import PodPointDataUpdateCoordinator
 from .identity import async_prepare_identities
+from .podpointclient.client import PodPointClient
 from .services import async_register_services
 
 type PodPointConfigEntry = ConfigEntry[PodPointDataUpdateCoordinator]

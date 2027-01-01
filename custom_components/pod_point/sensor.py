@@ -14,12 +14,6 @@ from homeassistant.const import SIGNAL_STRENGTH_DECIBELS, UnitOfEnergy, UnitOfTi
 from homeassistant.core import callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from podpointclient.charge_mode import ChargeMode
-from podpointclient.domain import (
-    AccountCapability,
-    CapabilitySupport,
-)
-from podpointclient.user import User
 
 from .const import (
     ATTR_STATE,
@@ -44,6 +38,12 @@ from .const import (
 )
 from .coordinator import PodPointDataUpdateCoordinator
 from .entity import PodPointEntity
+from .podpointclient.charge_mode import ChargeMode
+from .podpointclient.domain import (
+    AccountCapability,
+    CapabilitySupport,
+)
+from .podpointclient.user import User
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 

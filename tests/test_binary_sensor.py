@@ -9,8 +9,6 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.helpers.entity import EntityCategory
-from podpointclient.domain import ChargerState, NormalizedStateValue, StateValue
-from podpointclient.remote_lock import RemoteLock
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.pod_point.binary_sensor import (
@@ -21,6 +19,12 @@ from custom_components.pod_point.binary_sensor import (
     async_setup_entry,
 )
 from custom_components.pod_point.const import ATTR_STATE, DOMAIN
+from custom_components.pod_point.podpointclient.domain import (
+    ChargerState,
+    NormalizedStateValue,
+    StateValue,
+)
+from custom_components.pod_point.podpointclient.remote_lock import RemoteLock
 
 from .const import MOCK_CONFIG
 from .test_coordinator import subject_with_data as coordinator_with_data

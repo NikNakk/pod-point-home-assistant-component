@@ -9,7 +9,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service_info import dhcp
-from podpointclient.errors import ApiConnectionError, AuthError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.pod_point.const import (
@@ -21,6 +20,10 @@ from custom_components.pod_point.const import (
     DOMAIN,
     PLATFORMS,
     SENSOR,
+)
+from custom_components.pod_point.podpointclient.errors import (
+    ApiConnectionError,
+    AuthError,
 )
 
 from .const import MOCK_CONFIG
@@ -163,7 +166,7 @@ async def test_config_flow_connection_error(hass):
     )
 
     with patch(
-        "podpointclient.client.PodPointClient.async_charger_credentials_verified",
+        "custom_components.pod_point.podpointclient.client.PodPointClient.async_charger_credentials_verified",
         side_effect=ApiConnectionError("connection failed"),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -250,7 +253,7 @@ async def test_dhcp_login_error(hass: HomeAssistant, bypass_get_data) -> None:
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == "user"
     with patch(
-        "podpointclient.client.PodPointClient.async_charger_credentials_verified",
+        "custom_components.pod_point.podpointclient.client.PodPointClient.async_charger_credentials_verified",
         return_value=False,
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -266,7 +269,7 @@ async def test_config_flow_sign_in_outage(hass):
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     with patch(
-        "podpointclient.client.PodPointClient.async_charger_credentials_verified",
+        "custom_components.pod_point.podpointclient.client.PodPointClient.async_charger_credentials_verified",
         side_effect=AuthError(503, "unavailable"),
     ):
         result = await hass.config_entries.flow.async_configure(
